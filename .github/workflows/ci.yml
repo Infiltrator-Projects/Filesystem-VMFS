@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   recognition:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, linux-native]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -41,10 +41,17 @@ jobs:
   publish:
     needs: recognition
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, linux-native]
     permissions:
       contents: write
     steps:
+      - name: Prepare isolated Ubuntu build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y ca-certificates sudo git curl jq gh unzip zip xz-utils build-essential
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
@@ -100,3 +107,8 @@ jobs:
           test ! -e "/$so"
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           gh release create "v$version" --target "$GITHUB_SHA" --title "VMFS v$version" --notes "Bounded single-extent VMFS3 direct-block read-only reader. Native FDC/FBB allocation validation and namespace. Captured independent VMFS3 image and populated structural fixtures passed; VMFS5 recognition only, authentic VMFS5/6 media, indirect/subblock support, mutation and physical BOOT remain unqualified." "dist/$deb" "$run"
+    container:
+      image: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
