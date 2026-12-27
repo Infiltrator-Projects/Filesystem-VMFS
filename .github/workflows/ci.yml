@@ -31,7 +31,7 @@ jobs:
           build/imager -x build/oracle/test.img > build/foreign.img
           sha256sum build/foreign.img > build/before
           VMFS_TRACE=1 build/test_vmfs ./build/VMFS.so build/foreign.img
-          build/test_vmfs ./build/freestanding/VMFS.so build/foreign.img
+          build/test_vmfs ./build/VMFS.so build/foreign.img
           sha256sum -c build/before
       - name: Sanitizer qualification
         run: |
