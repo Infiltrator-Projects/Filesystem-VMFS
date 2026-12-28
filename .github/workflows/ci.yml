@@ -7,6 +7,15 @@ on:
 permissions:
   contents: read
 jobs:
+  vmfs5-capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify independent VMFS5 on-disk geometry from the upstream LFS object
+        run: bash tests/vmfs5-capture.sh "$RUNNER_TEMP/vmfs5.img"
   recognition:
     runs-on: [self-hosted, Linux, X64, linux-native]
     steps:
