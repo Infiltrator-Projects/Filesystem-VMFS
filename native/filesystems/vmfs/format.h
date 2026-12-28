@@ -97,8 +97,7 @@ static int inspect(Volume *v,State *s,int *pending)
     s->created=(unsigned)(le64(page+104)/1000000u);
     /* Read the native root size before verifying the system descriptors.
      * Preserve the shorter directory on existing 0.2 volumes. */
-    rc=read_bytes(v->h,inode_at(0)+MDH+20,page,8);if(rc)return rc;
-    uint64_t root_bytes=le64(page);
+    uint64_t root_bytes=le64(v->root+MDH+20);
     if(root_bytes==LEGACY_SIZE){
         s->root_bytes=LEGACY_SIZE;
         s->slots=LEGACY_SIZE/DIR_RECORD-(SYS+1);
