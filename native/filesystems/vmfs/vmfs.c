@@ -4,6 +4,7 @@
  * Recognition is not evidence of a safe mounted namespace or mutation.
  */
 #include <infiltratr/filesystem_module_v2.h>
+#include <infiltratr/filesystem_format_choices_v2.h>
 static inline uint32_t le16(const uint8_t *p){return p[0]|((uint32_t)p[1]<<8);}
 static inline uint32_t le32(const uint8_t *p){return le16(p)|(le16(p+2)<<16);}
 static inline uint64_t le64(const uint8_t *p){return le32(p)|((uint64_t)le32(p+4)<<32);}
@@ -24,6 +25,8 @@ static int read_bytes(const IfsFsHostRuntimeV2 *h,uint64_t off,void *p,uint32_t 
 #define DATA UINT64_C(0x1100000)
 #define SEG UINT64_C(0x10000000)
 #define LVM_OFFSET 0x200u
+#define PE_BITMAP (VOL+UINT64_C(0x80200))
+#define PE_TABLE (PE_BITMAP+1024u)
 #define MDH 512u
 #define STRIDE 1024u
 #define DESCRIPTOR 2048u
@@ -47,9 +50,9 @@ static int identify(const IfsFsHostRuntimeV2*h,uint32_t*variant)
   return IFS_FS_CORRUPT;
  if(count!=1u||first)return IFS_FS_UNSUPPORTED;
  if(size!=segments*SEG||size>h->volume_bytes||DATA>h->volume_bytes-size||!le64(lvm+8))return IFS_FS_CORRUPT;
- /* The physical-size field is stored in 256-byte units. Do not use
+ /* LVM5 records the full byte count. The classic writer uses 256-byte units. Do not use
   * the apparent LUN length to expand the declared logical address space. */
- uint64_t physical=(uint64_t)le32(vol+95)*256u;
+ uint64_t physical=v==5u?le64(vol+94):(uint64_t)le32(vol+95)*256u;
  if(physical<DATA+size||physical>h->volume_bytes)return IFS_FS_CORRUPT;
  r=read_bytes(h,DATA+0x200000u,fs,sizeof(fs));if(r)return r;
  if(le32(fs)==0x2fabf15fu)return IFS_FS_UNSUPPORTED;
@@ -107,7 +110,7 @@ static const IfsFsGroupHeaderV2 *query(uint32_t id,uint32_t min,uint32_t max){
  if(min>2u||max<2u)return NULL;
  if(id==IFS_FS_GROUP_ALLOCATION)return &allocation_ops.header;
  if(id==IFS_FS_GROUP_DEFRAG)return &defrag_ops.header;
- if(id==IFS_FS_GROUP_FORMAT_PROFILE)return &format_ops.header;
+ if(id==IFS_FS_GROUP_FORMAT_PROFILE)return &format_ops.base.header;
  if(id==IFS_FS_GROUP_CORE)return &core.header;
  return id==IFS_FS_GROUP_VOLUME?&volume_ops.header:NULL;
 }

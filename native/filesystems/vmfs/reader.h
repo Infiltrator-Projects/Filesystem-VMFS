@@ -106,7 +106,8 @@ static int check_entry(const uint8_t*p,const Catalogue*c,uint32_t entry,uint32_t
 static int valid_inode(Volume*v,const uint8_t*p,uint32_t id){
  const uint8_t*d=p+MDH;uint32_t type=le32(d+12),zla=le32(d+68);
  if(le32(p)!=0x10c00001u||le32(p+36)||le32(d)!=id||!le32(d+8)||type<2u||type>5u||
-    le64(d+20)>v->size)return IFS_FS_CORRUPT;
+    (le64(d+20)>v->size && !(v->version==5u && type==3u &&
+     (zla==3u||zla==4304u) && le64(d+20)<=(UINT64_C(1)<<46))))return IFS_FS_CORRUPT;
  if(zla==4305u)return le64(d+20)<=DESCRIPTOR-INLINE_OFFSET?0:IFS_FS_CORRUPT;
  if(!power2(le64(d+28))||le64(d+28)>v->block)return IFS_FS_CORRUPT;
  return 0;
@@ -201,14 +202,37 @@ static int volume_info(void*vol,IfsFsVolumeInfoV2*i){
 static int open_volume(const IfsFsHostRuntimeV2*h,Volume**out){
  *out=NULL;
  uint32_t version;int rc=identify(h,&version);if(rc)return rc;
- /* Genuine VMFS5 media is unavailable; recognise but do not mount. */
- if(version!=3u)return IFS_FS_UNSUPPORTED;
+ /* Validate the LVM5 device and flat extent mapping before using DATA.
+  * A legacy volume with just its version changed is not a VMFS5 volume. */
+ if(version==5u){
+  uint8_t dev[512],pe[128];
+  rc=read_bytes(h,VOL,dev,sizeof(dev));if(rc)return rc;
+  uint32_t count=le32(dev+106);
+  if(le32(dev+90)!=512u||le32(dev+102)!=1u||!count||count>8192u||
+     le32(dev+110)!=count-1u||le64(dev+122)!=DATA||le32(dev+190)>1u||
+     le64(dev+194)||le32(dev+210))return IFS_FS_UNSUPPORTED;
+  rc=read_bytes(h,VOL+LVM_OFFSET,dev,sizeof(dev));if(rc)return rc;
+  if(le32(dev+116)!=count||le64(dev+120)||le64(dev+128)!=count-1u)
+     return IFS_FS_UNSUPPORTED;
+  const uint32_t volume_id=le32(dev+112);
+  for(uint32_t index=0;index<count;++index){
+   if(h->cancelled&&h->cancelled(h->context))return IFS_FS_BUSY;
+   rc=read_bytes(h,PE_TABLE+(uint64_t)index*128u,pe,sizeof(pe));if(rc)return rc;
+   uint64_t offset=(uint64_t)index*SEG;
+   if(!pe[0]||le32(pe+1)!=index||le32(pe+5)!=volume_id||
+      le64(pe+9)!=DATA+offset||le64(pe+17)!=offset||le64(pe+25)!=SEG)
+      return IFS_FS_UNSUPPORTED;
+  }
+ }
  Volume*v=h->allocate(h->context,sizeof(*v));if(!v)return IFS_FS_NO_MEMORY;zero(v,sizeof(*v));ifs_fs_session_copy_host_v2(&v->runtime, h);
  v->h=&v->runtime;v->version=version;
  uint8_t p[512],check[DESCRIPTOR];
  rc=read_bytes(h,VOL+LVM_OFFSET,p,sizeof(p));if(rc)goto done;v->size=le64(p);
  for(unsigned j=0;j<16;j++)v->identity[j]=p[84+j];
  rc=logical_read(v,0x200000u,p,sizeof(p));if(rc)goto done;v->block=le64(p+161);
+ if(version==5u && (le32(p+4)!=14u||le32(p+157)!=512u||v->block!=0x100000u)){
+  rc=IFS_FS_UNSUPPORTED;goto done;
+ }
  for(unsigned j=0;j<16;j++)v->identity[16+j]=p[9+j];
  v->base=HB_END/v->block;if(!v->base)v->base=1;v->base*=v->block;
  rc=logical_read(v,v->base,p,sizeof(p));if(rc)goto done;

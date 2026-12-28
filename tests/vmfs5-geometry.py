@@ -24,6 +24,11 @@ info("LVM device", dev, [0, 4, 8, 90, 94, 102, 106, 110, 122, 190, 202, 210], [9
 assert value(dev, 0) == 0xc001d00d and value(dev, 4) == 5
 lvm = get(0x100200)
 info("LVM volume", lvm, [0, 8, 16, 100, 112, 116, 120, 128, 144], [0, 8, 120, 128])
+pe = get(0x180200, 2048)
+print("PE bitmap", pe[:4].hex(), "extended offset", value(dev, 194, "Q"))
+for i in range(2):
+    off = 1024 + i*128
+    print("PE", i, struct.unpack_from("<BIIQQQI", pe, off))
 base = value(dev, 122, "Q")
 fs = get(base+0x200000)
 info("FS", fs, [0, 4, 25, 157, 161, 173, 193, 209, 213, 217], [161])

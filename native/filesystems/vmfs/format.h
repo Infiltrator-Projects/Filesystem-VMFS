@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* VMFS3 has 2048 512-byte slots in the fourth MiB. No timeout
+/* The direct VMFS3/5 layout has 2048 512-byte slots in the fourth MiB. No timeout
  * is treated as a release. An active or unfamiliar owner blocks writes. */
 static int offline(Volume *v)
 {
@@ -35,7 +35,18 @@ static int system_records(const Volume *v,const State *s,int verify)
     uint8_t page[4096];
     lvm_header(s,page);
     int rc=page_io(v,VOL+LVM_OFFSET,page,4096,verify);if(rc)return rc;
-    fs_header(s,page);rc=page_io(v,data_at(2),page,4096,verify);if(rc)return rc;
+    if(v->version==5u){
+        /* Single-device LVM5. Each 128-byte entry maps a 256 MiB extent. */
+        zero(page,2048u);
+        for(unsigned j=0;j<s->total/256u;++j) {
+            uint8_t *pe=page+1024u+j*128u;
+            page[j/8u]|=(uint8_t)(1u<<(j%8u));
+            pe[0]=1u;p32(pe+1,j);p32(pe+5,0u);p64(pe+9,DATA+(uint64_t)j*SEG);
+            p64(pe+17,(uint64_t)j*SEG);p64(pe+25,SEG);p32(pe+33,1u);
+        }
+        rc=page_io(v,PE_BITMAP,page,2048u,verify);if(rc)return rc;
+    }
+    fs_header(v,s,page);rc=page_io(v,data_at(2),page,4096,verify);if(rc)return rc;
     catalogue_header(page,ITEMS,HEAD,DESCRIPTOR,ITEMS);
     rc=page_io(v,data_at(FDC),page,512,verify);if(rc)return rc;
     catalogue_header(page,s->total,HEAD,0,s->total);
@@ -44,7 +55,7 @@ static int system_records(const Volume *v,const State *s,int verify)
         File f;system_file(s,j,&f);make_descriptor(&f,j?5:2,page);
         rc=page_io(v,inode_at(j),page,DESCRIPTOR,verify);if(rc)return rc;
         if(j>=3&&j<=4){
-            unsigned bytes=j==4?65536:4096;
+            unsigned bytes=j==4?(v->version==5u?8192u:65536u):4096u;
             unsigned magic=j==3?0x10c00004u:0x10c00003u;
             uint64_t at=data_at(f.at[0]);
             catalogue_header(page,8,HEAD,bytes,8);
@@ -90,11 +101,16 @@ static int inspect(Volume *v,State *s,int *pending)
     rc=offline(v);if(rc)return rc;
     uint8_t page[4096];
     rc=read_bytes(v->h,VOL,page,512);if(rc)return rc;
-    copy(s->volume,page+130,16);copy(s->label,page+18,sizeof(s->label));
+    copy(s->volume,page+130,16);
+    if(v->version==3u)copy(s->label,page+18,sizeof(s->label));
     copy(s->lvm,v->identity,16);copy(s->uuid,v->identity+16,16);
-    volume_header(v,s,page);rc=page_io(v,VOL,page,512,1);if(rc)return rc;
     rc=read_bytes(v->h,VOL+LVM_OFFSET,page,512);if(rc)return rc;
     s->created=(unsigned)(le64(page+104)/1000000u);
+    if(v->version==5u) {
+        rc=read_bytes(v->h,data_at(2),page,512);if(rc)return rc;
+        copy(s->label,page+29,sizeof(s->label));
+    }
+    volume_header(v,s,page);rc=page_io(v,VOL,page,512,1);if(rc)return rc;
     /* Read the native root size before verifying the system descriptors.
      * Preserve the shorter directory on existing 0.2 volumes. */
     uint64_t root_bytes=le64(v->root+MDH+20);
@@ -154,8 +170,8 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,const char *
 {
     if(!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
     if(h->capabilities&IFS_FS_HOST_READ_ONLY)return IFS_FS_ACCESS;
-    if(variant!=3||flags)return IFS_FS_UNSUPPORTED;
-    Volume v={0};ifs_fs_session_copy_host_v2(&v.runtime,h);v.h=&v.runtime;
+    if((variant!=3 && variant!=5)||flags)return IFS_FS_UNSUPPORTED;
+    Volume v={.version=variant};ifs_fs_session_copy_host_v2(&v.runtime,h);v.h=&v.runtime;
     State *s=reserve(&v,sizeof(*s));if(!s)return IFS_FS_NO_MEMORY;
     int rc=geometry(&v,s);if(rc)goto done;
     v.size=(uint64_t)s->total*MB;v.block=MB;
@@ -167,7 +183,18 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,const char *
     uint8_t p[4096];rc=read_bytes(h,VOL,p,512);if(rc)goto done;
     if(le32(p)==0xc001d00du){
         uint32_t ver=0;rc=identify(h,&ver);
-        if(!rc&&ver!=3)rc=IFS_FS_UNSUPPORTED;
+        if(!rc&&ver!=variant)rc=IFS_FS_UNSUPPORTED;
+        if(!rc&&ver==5u) {
+            Volume *existing=NULL;int pending=0;
+            rc=open_volume(h,&existing);
+            if(!rc)rc=inspect(existing,s,&pending);
+            if(!rc&&pending)rc=IFS_FS_BUSY;
+            if(existing)destroy(existing);
+            if(!rc){
+                rc=geometry(&v,s);
+                if(!rc)for(unsigned i=0;label[i];i++)s->label[i]=(uint8_t)label[i];
+            }
+        }
         if(!rc)rc=offline(&v);
         if(rc)goto done;
     }
@@ -220,6 +247,19 @@ static int profile(IfsFsFormatProfileV2 *p)
         .recommended_bytes=512u<<20,.maximum_bytes=UINT64_C(2)<<30};
     return 0;
 }
-static const IfsFsFormatProfileOpsV2 format_ops={
-    .header={2,sizeof(format_ops),IFS_FS_GROUP_FORMAT_PROFILE,0,IFS_FS_FORMAT_PROFILE_DEFAULT},
-    .get_default=profile};
+static int get_choice(uint32_t index,IfsFsFormatChoiceV2 *out)
+{
+    if(!out||out->structure_bytes<sizeof(*out))return IFS_FS_INVALID;
+    if(index>=2u)return IFS_FS_END;
+    *out=(IfsFsFormatChoiceV2){.structure_bytes=sizeof(*out),
+            .profile={.structure_bytes=sizeof(out->profile)}};
+    int rc=profile(&out->profile);if(rc)return rc;
+    out->profile.format_variant=out->profile.probe_variant=index?5u:3u;
+    out->alternate_probe_variant=out->profile.probe_variant;
+    copy(out->name,index?"VMFS5":"VMFS3",6u);
+    return IFS_FS_OK;
+}
+static const IfsFsFormatChoicesOpsV2 format_ops={
+    .base={.header={2,sizeof(format_ops),IFS_FS_GROUP_FORMAT_PROFILE,0,IFS_FS_FORMAT_PROFILE_DEFAULT},
+           .get_default=profile},
+    .get_choice=get_choice};

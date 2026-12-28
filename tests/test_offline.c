@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
 #include <infiltratr/filesystem_module_v2.h>
+#include <infiltratr/filesystem_format_choices_v2.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,10 +44,10 @@ static uint64_t clock_ns(clockid_t id)
 static uint64_t real_ns(void *ctx){(void)ctx;return clock_ns(CLOCK_REALTIME);}
 static uint64_t mono_ns(void *ctx){(void)ctx;return clock_ns(CLOCK_MONOTONIC);}
 static int cancelled(void *ctx){(void)ctx;return 0;}
-#define CHECK(x) do {if(!(x)){fprintf(stderr,"VMFS3 format line %d: %s\n",__LINE__,#x);goto done;}}while(0)
+#define CHECK(x) do {if(!(x)){fprintf(stderr,"VMFS format line %d: %s\n",__LINE__,#x);goto done;}}while(0)
 int main(int argc,char **argv)
 {
-    if(argc!=4)return 2;
+    if(argc!=4 && argc!=5)return 2;
     void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
     if(!lib){fprintf(stderr,"%s\n",dlerror());return 2;}
     IfsFsModuleApiEntryV2 get=NULL;
@@ -59,7 +60,14 @@ int main(int argc,char **argv)
     const IfsFsVolumeOpsV2 *vol=(const void*)ifs_fs_group_v2(api,IFS_FS_GROUP_VOLUME);
     if(!core || !vol || !vol->format)return 2;
     Media m={.sector=(uint32_t)strtoul(argv[3],NULL,10),.bytes=512ull*1024u*1024u};
-    uint32_t variant=3;
+    uint32_t variant=argc==5?(uint32_t)strtoul(argv[4],NULL,10):3u;
+    if(variant!=3u && variant!=5u)return 2;
+    const IfsFsFormatChoicesOpsV2 *choices=ifs_fs_format_choices_v2(api);
+    IfsFsFormatChoiceV2 choice={.structure_bytes=sizeof choice};
+    if(!choices || choices->get_choice(variant==5u,&choice) ||
+       !ifs_fs_format_choice_v2_valid(&choice) ||
+       choice.profile.format_variant!=variant || choice.profile.probe_variant!=variant ||
+       choices->get_choice(2u,&choice)!=IFS_FS_END)return 2;
     m.fd=open(argv[2],O_CREAT|O_EXCL|O_NOFOLLOW|O_RDWR,0600);
     if(m.fd<0)return 2;
     int result=1;
@@ -82,7 +90,7 @@ int main(int argc,char **argv)
     IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
     void *mount=NULL,*other=NULL;
     CHECK(!vol->format(&h,variant,"TEST",0));
-    CHECK(!core->mount(&h,&mount,&info));
+    CHECK(!core->mount(&h,&mount,&info) && info.variant==variant);
     CHECK(core->mount(&ro,&other,&info)==IFS_FS_BUSY&&!other);
     CHECK(vol->format(&h,variant,NULL,0)==IFS_FS_BUSY);
     static uint8_t src[16515075],got[16515075];
@@ -145,7 +153,7 @@ int main(int argc,char **argv)
             CHECK(!core->read(mount,"/blocker",0,got,4)&&!memcmp(got,"KEEP",4));
             CHECK(!core->unmount(mount));
         }
-        printf("VMFS3 sector %u policy %u four interruption points, two repairs PASS\n",m.sector,policy);
+        printf("VMFS%u sector %u policy %u interruption and repair PASS\n",variant,m.sector,policy);
     }
     CHECK(!core->mount(&h,&mount,&info));
     CHECK(!core->create(mount,"/tail",IFS_FS_ENTRY_FILE));
@@ -175,7 +183,7 @@ int main(int argc,char **argv)
     }
     printf("VMFS sector %u 22 additional 128-byte names across directory boundaries PASS\n",m.sector);
     CHECK(!core->unmount(mount));
-    printf("VMFS3 single-extent format and ownership validation sector %u PASS\n",m.sector);
+    printf("VMFS%u single-extent format and ownership validation sector %u PASS\n",variant,m.sector);
     result=0;
 done:
     close(m.fd);dlclose(lib);return result;

@@ -28,7 +28,7 @@ check: all build/test_vmfs build/test_offline
 	test "$$(nm -D --defined-only build/VMFS.so | awk '{print $$3}')" = infiltrator_filesystem_api_v2
 	build/test_vmfs ./build/VMFS.so
 	@set -e; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
-	for s in 512 4096; do build/test_offline ./build/VMFS.so "$$d/test-$$s.img" $$s; done
+	for v in 3 5; do for s in 512 4096; do build/test_offline ./build/VMFS.so "$$d/test-$$v-$$s.img" $$s $$v; done; done
 clean:
 	rm -rf build
 

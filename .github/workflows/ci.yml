@@ -16,6 +16,20 @@ jobs:
           persist-credentials: false
       - name: Verify independent VMFS5 on-disk geometry from the upstream LFS object
         run: bash tests/vmfs5-capture.sh "$RUNNER_TEMP/vmfs5.img"
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Libraries
+          ref: 75a99474380a886ca7e8e29205d7e46ebd9f01d0
+          path: Libraries
+          persist-credentials: false
+      - name: Open the independent VMFS5 and compare resident and multi-block files
+        run: |
+          set -euo pipefail
+          make all build/test_vmfs
+          img="$RUNNER_TEMP/vmfs5.img"
+          sha256sum "$img" > "$img.before"
+          build/test_vmfs ./build/VMFS.so "$img"
+          sha256sum -c "$img.before"
   recognition:
     runs-on: [self-hosted, Linux, X64, linux-native]
     steps:
@@ -23,12 +37,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Infiltrator-Projects/Libraries
-          ref: ecacf55dda7d9cdcd3ec55cfb53321c099531d06
+          ref: 75a99474380a886ca7e8e29205d7e46ebd9f01d0
           path: Libraries
           persist-credentials: false
       - name: Native Common V2 hosted and import-free checks
         run: |
-          test "$(git hash-object Libraries/include/infiltratr/filesystem_module_v2.h)" = 90730b68a53ecf6a6e304c789501f29c17c728c7
+          test "$(git hash-object Libraries/include/infiltratr/filesystem_module_v2.h)" = 2ef886bebb4e4e62290b1285fab630d4ec695f99
           make check
       - name: Independent upstream VMFS3 captured image
         run: |
@@ -57,7 +71,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Infiltrator-Projects/Libraries
-          ref: ecacf55dda7d9cdcd3ec55cfb53321c099531d06
+          ref: 75a99474380a886ca7e8e29205d7e46ebd9f01d0
           path: Libraries
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -82,9 +96,10 @@ jobs:
           cmp build/VMFS.so "$module"
           bash tests/check-single-driver.sh "$module"
           sha256sum "$module"
+          for version in 3 5; do
           for s in 512 4096; do
-            img="$work/offline-$s.img"
-            build/test_offline "$module" "$img" "$s"
+            img="$work/offline-$version-$s.img"
+            build/test_offline "$module" "$img" "$s" "$version"
             sha256sum "$img" > "$img.before"
             debugvmfs "$img" ls | tee "$img.list"
             for name in .fdc.sf .fbb.sf .pbc.sf .vh.sf .sbc.sf independent.txt; do
@@ -92,6 +107,7 @@ jobs:
             done
             debugvmfs "$img" cat /independent.txt | tail -c 14 | cmp - <(printf 'vmfs-old-proof')
             sha256sum -c "$img.before"
+          done
           done
           cd consumer/defragger
           common=$PWD/shared/infiltratr-common
@@ -116,7 +132,7 @@ jobs:
           "$work/media" qualify-recovery vmfs
 
   publish:
-    needs: [recognition, media]
+    needs: [recognition, media, vmfs5-capture]
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64, linux-native]
     permissions:
@@ -139,7 +155,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Infiltrator-Projects/Libraries
-          ref: ecacf55dda7d9cdcd3ec55cfb53321c099531d06
+          ref: 75a99474380a886ca7e8e29205d7e46ebd9f01d0
           path: Libraries
           persist-credentials: false
       - name: Build, test and publish the exact native provider
@@ -195,4 +211,4 @@ jobs:
           test ! -e "$package_root/$pdf"
           test ! -e "$package_root/$so"
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "VMFS v$version" --notes "Offline VMFS3 single-extent direct blocks, native formatter, file edits and recovery. Tests cover a captured upstream image, independent debugvmfs readback, raw payloads and relocation. VMFS5 remains recognition-only. Live datastores and ESXi interoperability are unqualified." "dist/$deb" "$run"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "VMFS v$version" --notes "Offline VMFS3 and VMFS5 single-extent direct blocks, native formatter, file edits and recovery. Tests cover a captured upstream image, independent debugvmfs readback, raw payloads and relocation. VMFS5 remains recognition-only. Live datastores and ESXi interoperability are unqualified." "dist/$deb" "$run"

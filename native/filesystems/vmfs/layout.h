@@ -2,7 +2,7 @@
  * VMFS3, one isolated LVM extent. Field references: glandium/vmfs-tools
  * 4ab76ef5b074 and its captured VMFS3 test.img. This profile uses 512-byte
  * metadata headers, 2 KiB descriptors, flat 140-byte directory records
- * and 32-bit direct pointers. VMFS5 is recognised separately.
+ * and 32-bit direct pointers. VMFS5 also carries a device extent table and 8 KiB subblock geometry.
  */
 enum { MB=1048576, FDC=4, FBB=6, ROOT=5, FIRST=9, HEAD=65536, ITEMS=32,
        SYS=6, FILES=ITEMS-SYS-1, MAX_BLOCKS=1792, NAME_LIMIT=128,
@@ -66,7 +66,15 @@ static void uuid_text(uint8_t *p,const uint8_t *id)
 }
 static void volume_header(const Volume *v,const State *s,uint8_t *p)
 {
-    zero(p,512);p32(p,0xc001d00du);p32(p+4,3);
+    zero(p,512);p32(p,0xc001d00du);p32(p+4,v->version);
+    if(v->version==5u){
+        const unsigned count=s->total/256u;
+        p32(p+8,21u);p32(p+90,512u);p64(p+94,v->h->volume_bytes);
+        p32(p+102,1u);p32(p+106,count);p32(p+110,count-1u);
+        p64(p+114,1u);p64(p+122,DATA);copy(p+130,s->volume,16);
+        p64(p+146,(uint64_t)s->created*1000000u);p64(p+154,(uint64_t)s->created*1000000u);
+        p32(p+190,1u);return;
+    }
     copy(p+18,s->label,sizeof(s->label));p32(p+95,(unsigned)(v->h->volume_bytes/256));
     copy(p+130,s->volume,16);
 }
@@ -77,12 +85,15 @@ static void lvm_header(const State *s,uint8_t *p)
     p64(p+104,(uint64_t)s->created*1000000u);p32(p+116,s->total/256);p32(p+128,s->total/256-1);
     p64(p+136,(uint64_t)s->created*1000000u);p32(p+144,1);
 }
-static void fs_header(const State *s,uint8_t *p)
+static void fs_header(const Volume *v,const State *s,uint8_t *p)
 {
     zero(p,4096);p32(p,0x2fabf15eu);p32(p+4,4);p[8]=31;p32(p+25,2);p32(p+173,1);p32(p+193,1);copy(p+9,s->uuid,16);
     copy(p+29,s->label,sizeof(s->label));p32(p+157,512);p64(p+161,MB);
     p32(p+169,s->created);copy(p+177,s->lvm,16);
     p32(p+209,HEAD);p32(p+213,1);p32(p+217,65536);
+    if(v->version==5u){
+        p32(p+4,14u);p[8]=81u;p32(p+25,6u);p32(p+217,8192u);
+    }
 }
 static void catalogue_header(uint8_t *p,unsigned n,unsigned head,unsigned bytes,unsigned total)
 {

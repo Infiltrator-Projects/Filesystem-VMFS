@@ -120,6 +120,30 @@ static void expect(const IfsFsCoreOpsV2 *core,IfsFsHostRuntimeV2*h,struct contex
  if(rc!=want)fprintf(stderr,"expected %d got %d at sector %u\n",want,rc,c->sector);
  assert(rc==want&&(!rc?v!=0:v==0)&&!c->allocs);
 }
+/* The independent VMFS5 capture includes resident records, a nested
+ * directory and a direct file ending one byte into its second block. */
+static void captured_5(const IfsFsCoreOpsV2 *core,void *v,IfsFsEntryV2 *entry){
+ char path[80],expected[32],buf[32];
+ assert(core->stat(v,"/small",entry)==0 && entry->size_bytes==5);
+ assert(core->read(v,"/small",0,buf,5)==0 && !memcmp(buf,"tiny\n",5));
+ assert(core->stat(v,"/big",entry)==0 && entry->size_bytes==1048577u);
+ uint8_t chunk[4096];
+ for(unsigned j=0;j<256u;j++){
+  assert(!core->read(v,"/big",4096u*j,chunk,sizeof(chunk)));
+  for(unsigned k=0;k<4096u;k+=16u)assert(!memcmp(chunk+k,"Kusjes van SRT<3",16u));
+ }
+ assert(!core->read(v,"/big",1048575u,buf,2) && buf[0]=='3' && buf[1]=='\n');
+ assert(core->stat(v,"/directory",entry)==0 && entry->type==IFS_FS_ENTRY_DIRECTORY);
+ for(unsigned i=1;i<=100u;i++){
+  snprintf(path,sizeof(path),"/directory/file%u",i);
+  int n=snprintf(expected,sizeof(expected),"File %u\n",i);
+  assert(n>0 && (size_t)n<sizeof(buf));
+  assert(!core->stat(v,path,entry) && entry->size_bytes==(uint64_t)n);
+  assert(!core->read(v,path,0,buf,(uint32_t)n) && !memcmp(buf,expected,(size_t)n));
+ }
+ assert(core->directory_entry(v,"/directory",100u,entry)==IFS_FS_END);
+ puts("VMFS5 independent resident files, 100 nested names and direct data PASS");
+}
 int main(int argc,char **argv){
  assert(argc==2||argc==3);void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);assert(lib);
  IfsFsModuleApiEntryV2 get=(IfsFsModuleApiEntryV2)dlsym(lib,IFS_FS_COMMON_EXPORT_V2);assert(get);
@@ -139,13 +163,14 @@ int main(int argc,char **argv){
   if(argc==3){
    expect(core,&h,&c,IFS_FS_OK);void*v=NULL;IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
    h.capabilities|=IFS_FS_HOST_EXCLUSIVE;int rc=core->mount(&h,&v,&info);
-   if(rc)fprintf(stderr,"captured VMFS3 bounded profile mount: %d\n",rc);
+   if(rc)fprintf(stderr,"captured VMFS bounded profile mount: %d\n",rc);
    assert(rc==0&&v&&info.free_bytes>0);
    char name[129];IfsFsEntryV2 e={.structure_bytes=sizeof(e),.name=name,.name_capacity=sizeof(name)};
    assert(core->stat(v,"/",&e)==0&&e.type==IFS_FS_ENTRY_DIRECTORY);
    assert(core->stat(v,"/.fdc.sf",&e)==0&&e.type==IFS_FS_ENTRY_FILE);
    assert(core->write(v,"/.fbb.sf",0,"X",1)==IFS_FS_ACCESS);
    assert(core->stat(v,"/.fbb.sf",&e)==0&&e.type==IFS_FS_ENTRY_FILE);
+   if(info.variant==5u)captured_5(core,v,&e);
    assert(core->unmount(v)==0&&!c.allocs);h.capabilities&=~IFS_FS_HOST_EXCLUSIVE;continue;
   }
   memset(image,0,SIZE);fixture();expect(core,&h,&c,IFS_FS_OK);
