@@ -20,7 +20,9 @@ typedef struct {
  Catalogue fdc,fbb;
  uint8_t root[DESCRIPTOR],fdc_inode[DESCRIPTOR],fbb_inode[DESCRIPTOR];
  uint8_t *used;
- int verified;
+ int verified,faulted,pending;
+ uint8_t identity[32];
+ void *state,*plan;
 } Volume;
 
 static IfsFsSessionRegistryV2 sessions = IFS_FS_SESSION_REGISTRY_INIT_V2;
@@ -191,14 +193,13 @@ static int load_fbb(Volume*v){
  }
  v->verified=1;return 0;
 }
-static void destroy(Volume*v){if(v->used)v->h->release(v->h->context,v->used);v->h->release(v->h->context,v);}
+static void destroy(Volume*v){if(v->state)v->h->release(v->h->context,v->state);if(v->plan)v->h->release(v->h->context,v->plan);if(v->used)v->h->release(v->h->context,v->used);v->h->release(v->h->context,v);}
 static int volume_info(void*vol,IfsFsVolumeInfoV2*i){
  Volume*v=vol;if(!v||!i||i->structure_bytes<sizeof(*i))return IFS_FS_INVALID;
  i->variant=v->version;i->block_bytes=(uint32_t)v->block;i->max_name_bytes=128;i->total_bytes=v->size;i->free_bytes=v->free*v->block;return 0;
 }
-static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*info){
- if(!out||!info||info->structure_bytes<sizeof(*info)||!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
- *out=NULL;if((h->capabilities&(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))!=(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))return IFS_FS_ACCESS;
+static int open_volume(const IfsFsHostRuntimeV2*h,Volume**out){
+ *out=NULL;
  uint32_t version;int rc=identify(h,&version);if(rc)return rc;
  /* Genuine VMFS5 media is unavailable; recognise but do not mount. */
  if(version!=3u)return IFS_FS_UNSUPPORTED;
@@ -206,7 +207,9 @@ static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*i
  v->h=&v->runtime;v->version=version;
  uint8_t p[512],check[DESCRIPTOR];
  rc=read_bytes(h,VOL+LVM_OFFSET,p,sizeof(p));if(rc)goto done;v->size=le64(p);
+ for(unsigned j=0;j<16;j++)v->identity[j]=p[84+j];
  rc=logical_read(v,0x200000u,p,sizeof(p));if(rc)goto done;v->block=le64(p+161);
+ for(unsigned j=0;j<16;j++)v->identity[16+j]=p[9+j];
  v->base=HB_END/v->block;if(!v->base)v->base=1;v->base*=v->block;
  rc=logical_read(v,v->base,p,sizeof(p));if(rc)goto done;
  /* Only the initial catalogue header need fit the bootstrap block;
@@ -232,10 +235,7 @@ static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*i
   rc=check_entry(b,&v->fbb,entry,0x10c00002u,&bits,&free);if(rc)goto done;
   start+=bits;
  }
- rc = volume_info(v, info);
-    if (!rc) rc = ifs_fs_session_publish_v2(&sessions, &v->session, v, out);
-    if (rc) destroy(v);
-    return rc;
+ *out=v;return 0;
 done:
  destroy(v);return rc;
 }
@@ -329,4 +329,3 @@ static int mounted_query(void *handle, IfsFsVolumeInfoV2 *out)
     return rc;
 }
 
-static const IfsFsVolumeOpsV2 volume_ops={.header={2,sizeof(IfsFsVolumeOpsV2),IFS_FS_GROUP_VOLUME,0,IFS_FS_VOLUME_QUERY},.query=mounted_query};
