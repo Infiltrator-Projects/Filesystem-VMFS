@@ -1,5 +1,7 @@
 # Filesystem-VMFS
 
+One of the 32 descriptors stays free for crash-safe replacement. Six describe the root and system files. Newly formatted volumes use the remaining 25 descriptors. Existing v0.2 volumes keep their original directory size and can accommodate 20 regular entries.
+
 ## Mandatory original operating-system compatibility
 
 **Modern implementation; original filesystem behaviour; complete native compatibility.** This is a binding engineering requirement for this provider, not a claim that qualification is already complete.
@@ -17,7 +19,7 @@
 
 ## Offline VMFS3 in version 0.2
 
-The single Common V2 module reads the upstream VMFS3 capture and supports bounded updates on a separate, strictly checked geometry. VMFS3 uses 32-bit direct pointers, 512-byte metadata headers, 2 KiB descriptors, a flat 140-byte directory format and 2048 heartbeat records. Its volume version is 3. The formatter supports 288 MiB to 2 GiB in 4096 byte increments, with whole 256 MiB logical segments and 1 MiB direct data blocks. Limits include 20 regular root files, 63-byte names and 256 MiB per file.
+The single Common V2 module reads the upstream VMFS3 capture and supports bounded updates on a separate, strictly checked geometry. VMFS3 uses 32-bit direct pointers, 512-byte metadata headers, 2 KiB descriptors, a flat 140-byte directory format and 2048 heartbeat records. Its volume version is 3. The formatter supports 288 MiB to 2 GiB in 4096 byte increments, with whole 256 MiB logical segments and 1 MiB direct data blocks. Limits include 25 regular root files, 128-byte names and 256 MiB per file.
 
 Use only exclusively owned offline images. The module checks inactive heartbeats, identity, directory records and the native FDC and FBB maps before mutation. It publishes replacement descriptors before retiring old references. Explicit recovery checks the full ownership difference against the retired descriptor and rejects unexplained blocks. Active datastores, distributed locking, torn sectors, arbitrary foreign updates, RDM, indirect and subblock writes and multi-extent volumes are outside this profile.
 

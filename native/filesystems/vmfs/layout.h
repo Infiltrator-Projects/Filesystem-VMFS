@@ -5,14 +5,15 @@
  * and 32-bit direct pointers. VMFS5 is recognised separately.
  */
 enum { MB=1048576, FDC=4, FBB=6, ROOT=5, FIRST=9, HEAD=65536, ITEMS=32,
-       SYS=6, FILES=20, MAX_BLOCKS=1792, NAME_LIMIT=63, ROOT_SIZE=(2+SYS-1+FILES)*DIR_RECORD };
+       SYS=6, FILES=ITEMS-SYS-1, MAX_BLOCKS=1792, NAME_LIMIT=128,
+       LEGACY_SIZE=(2+SYS-1+20)*DIR_RECORD, ROOT_SIZE=(2+SYS-1+FILES)*DIR_RECORD };
 typedef struct {
     unsigned slot,generation,size,stamp,len,count;
     char name[NAME_LIMIT+1];
     unsigned at[PTR_COUNT];
 } File;
 typedef struct {
-    unsigned total,created;
+    unsigned total,created,root_bytes,slots;
     uint8_t volume[16],lvm[16],uuid[16],label[28];
     File file[FILES];
 } State;
@@ -35,7 +36,8 @@ static int geometry(const Volume *v,State *s)
 {
     uint64_t bytes=v->h->volume_bytes;
     if(bytes<DATA+SEG||bytes>UINT64_C(2147483648)||bytes%4096)return IFS_FS_UNSUPPORTED;
-    zero(s,sizeof(*s));s->total=(unsigned)((bytes-DATA)/SEG)*256;
+    zero(s,sizeof(*s));s->root_bytes=ROOT_SIZE;s->slots=FILES;
+    s->total=(unsigned)((bytes-DATA)/SEG)*256;
     return 0;
 }
 static int page_io(const Volume *v,uint64_t at,const uint8_t *page,unsigned n,int verify)
@@ -128,7 +130,7 @@ static void system_file(const State *s,unsigned i,File *f)
 {
     const char *name=i==0?".":i==1?".fbb.sf":i==2?".fdc.sf":i==3?".pbc.sf":i==4?".sbc.sf":".vh.sf";
     zero(f,sizeof(*f));f->slot=i;f->generation=1;f->stamp=s->created;f->count=1;
-    f->size=i?MB:ROOT_SIZE;f->at[0]=i==0?ROOT:i==1?FBB:i==2?FDC:4+i;
+    f->size=i?MB:s->root_bytes;f->at[0]=i==0?ROOT:i==1?FBB:i==2?FDC:4+i;
     if(i==5){
         f->size=4*MB;f->count=4;
         for(unsigned j=0;j<4;j++)f->at[j]=j;
@@ -145,11 +147,11 @@ static void dir_record(uint8_t *p,const File *f,unsigned type)
 }
 static void make_directory(const State *s,uint8_t *p)
 {
-    zero(p,ROOT_SIZE);
+    zero(p,s->root_bytes);
     File f;system_file(s,0,&f);dir_record(p,&f,2);
     f.name[1]='.';f.len=2;dir_record(p+DIR_RECORD,&f,2);
     for(unsigned i=1;i<SYS;i++){
         system_file(s,i,&f);dir_record(p+record_offset(i-1),&f,5);
     }
-    for(unsigned i=0;i<FILES;i++)dir_record(p+record_offset(SYS-1+i),s->file+i,3);
+    for(unsigned i=0;i<s->slots;i++)dir_record(p+record_offset(SYS-1+i),s->file+i,3);
 }
