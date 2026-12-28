@@ -170,7 +170,10 @@ int main(int argc,char **argv){
    assert(core->stat(v,"/.fdc.sf",&e)==0&&e.type==IFS_FS_ENTRY_FILE);
    assert(core->write(v,"/.fbb.sf",0,"X",1)==IFS_FS_ACCESS);
    assert(core->stat(v,"/.fbb.sf",&e)==0&&e.type==IFS_FS_ENTRY_FILE);
-   if(info.variant==5u)captured_5(core,v,&e);
+   if(info.variant==5u) {
+    printf("Captured VMFS5 sector %u\n",c.sector);
+    captured_5(core,v,&e);
+   }
    assert(core->unmount(v)==0&&!c.allocs);h.capabilities&=~IFS_FS_HOST_EXCLUSIVE;continue;
   }
   memset(image,0,SIZE);fixture();expect(core,&h,&c,IFS_FS_OK);

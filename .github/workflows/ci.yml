@@ -30,6 +30,16 @@ jobs:
           sha256sum "$img" > "$img.before"
           build/test_vmfs ./build/VMFS.so "$img"
           sha256sum -c "$img.before"
+          # A 512-byte-aligned image can live in a larger 4Kn container.
+          # Preserve the declared LVM size and pad only outside the device.
+          aligned="$RUNNER_TEMP/aligned.img"
+          cp --sparse=always "$img" "$aligned"
+          chmod u+w "$aligned"
+          truncate -s %4096 "$aligned"
+          chmod 0444 "$aligned"
+          sha256sum "$aligned" > "$aligned.before"
+          build/test_vmfs ./build/VMFS.so "$aligned"
+          sha256sum -c "$aligned.before"
   recognition:
     runs-on: [self-hosted, Linux, X64, linux-native]
     steps:
@@ -185,6 +195,8 @@ jobs:
           deb="infiltrator-filesystem-vmfs_${version}_amd64.deb"
           pdf="System/Resources/Documentation/Filesystem-VMFS.pdf"
           so="System/Filesystems/VMFS.so"
+          dpkg-deb -x "dist/$deb" "$work/portable"
+          sha256sum "$work/portable/$so"
           for package in "dist/$deb" "$work/native/$deb"; do
             test "$(dpkg-deb -f "$package" Package)" = 'infiltrator-filesystem-vmfs'
             test "$(dpkg-deb -f "$package" Version)" = "$version"
@@ -211,4 +223,4 @@ jobs:
           test ! -e "$package_root/$pdf"
           test ! -e "$package_root/$so"
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "VMFS v$version" --notes "Offline VMFS3 and VMFS5 single-extent direct blocks, native formatter, file edits and recovery. Tests cover a captured upstream image, independent debugvmfs readback, raw payloads and relocation. VMFS5 remains recognition-only. Live datastores and ESXi interoperability are unqualified." "dist/$deb" "$run"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "VMFS v$version" --notes "Offline VMFS3 and VMFS5 single-extent direct blocks, native formatter, file edits and recovery. Tests cover a captured upstream image, independent debugvmfs readback, raw payloads and relocation. VMFS5 tests include independently produced resident, directory and direct-block data. Live datastores and ESXi interoperability are unqualified." "dist/$deb" "$run"

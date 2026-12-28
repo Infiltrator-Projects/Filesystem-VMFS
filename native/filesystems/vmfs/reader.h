@@ -205,7 +205,7 @@ static int open_volume(const IfsFsHostRuntimeV2*h,Volume**out){
  /* Validate the LVM5 device and flat extent mapping before using DATA.
   * A legacy volume with just its version changed is not a VMFS5 volume. */
  if(version==5u){
-  uint8_t dev[512],pe[128];
+  uint8_t dev[512],pe[128],present[1024];
   rc=read_bytes(h,VOL,dev,sizeof(dev));if(rc)return rc;
   uint32_t count=le32(dev+106);
   if(le32(dev+90)!=512u||le32(dev+102)!=1u||!count||count>8192u||
@@ -215,11 +215,13 @@ static int open_volume(const IfsFsHostRuntimeV2*h,Volume**out){
   if(le32(dev+116)!=count||le64(dev+120)||le64(dev+128)!=count-1u)
      return IFS_FS_UNSUPPORTED;
   const uint32_t volume_id=le32(dev+112);
+  rc=read_bytes(h,PE_BITMAP,present,sizeof(present));if(rc)return rc;
   for(uint32_t index=0;index<count;++index){
    if(h->cancelled&&h->cancelled(h->context))return IFS_FS_BUSY;
    rc=read_bytes(h,PE_TABLE+(uint64_t)index*128u,pe,sizeof(pe));if(rc)return rc;
    uint64_t offset=(uint64_t)index*SEG;
-   if(!pe[0]||le32(pe+1)!=index||le32(pe+5)!=volume_id||
+   if(!(present[index/8u]&(1u<<(index%8u)))||pe[0]!=1u)return IFS_FS_CORRUPT;
+   if(le32(pe+33)!=1u||le32(pe+1)!=index||le32(pe+5)!=volume_id||
       le64(pe+9)!=DATA+offset||le64(pe+17)!=offset||le64(pe+25)!=SEG)
       return IFS_FS_UNSUPPORTED;
   }

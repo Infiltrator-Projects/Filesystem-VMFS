@@ -90,6 +90,15 @@ int main(int argc,char **argv)
     IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
     void *mount=NULL,*other=NULL;
     CHECK(!vol->format(&h,variant,"TEST",0));
+    if(variant==5u) {
+        uint8_t bits;
+        const off_t map=0x180200;
+        CHECK(pread(m.fd,&bits,1u,map)==1 && (bits&1u));
+        uint8_t broken=(uint8_t)(bits&~1u);
+        CHECK(pwrite(m.fd,&broken,1u,map)==1);
+        CHECK(core->mount(&ro,&mount,&info)!=IFS_FS_OK && !mount);
+        CHECK(pwrite(m.fd,&bits,1u,map)==1);
+    }
     CHECK(!core->mount(&h,&mount,&info) && info.variant==variant);
     CHECK(core->mount(&ro,&other,&info)==IFS_FS_BUSY&&!other);
     CHECK(vol->format(&h,variant,NULL,0)==IFS_FS_BUSY);
