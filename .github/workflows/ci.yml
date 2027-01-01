@@ -101,7 +101,7 @@ jobs:
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           dpkg-deb -x "dist/filesystem-vmfs_$(cat VERSION)_amd64.deb" "$work"
-          export IFS_TEST_MODULE_PARENT="$work/System"
+          export IFS_TEST_MODULE_PARENT="$work/System/Libraries"
           module="$IFS_TEST_MODULE_PARENT/Filesystems/VMFS.so"
           cmp build/VMFS.so "$module"
           bash tests/check-single-driver.sh "$module"
@@ -193,8 +193,8 @@ jobs:
           chmod +x "$run"
           "$run" --profile aggressive --system-package-mode --build-only --output "$work/native"
           deb="filesystem-vmfs_${version}_amd64.deb"
-          pdf="System/Resources/Documentation/Filesystem-VMFS.pdf"
-          so="System/Filesystems/VMFS.so"
+          pdf="System/Resources/Manuals/Filesystems/VMFS.pdf"
+          so="System/Libraries/Filesystems/VMFS.so"
           dpkg-deb -x "dist/$deb" "$work/portable"
           sha256sum "$work/portable/$so"
           for package in "dist/$deb" "$work/native/$deb"; do
